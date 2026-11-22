@@ -44,6 +44,7 @@ private struct RootView: View {
             }
             .navigationDestination(isPresented: $showDebug) { DebugView(model: model) }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { RecordingStatus(control: model.recording) }
         .onAppear {
             if settings.server.isEmpty { settings.server = lastServer }
         }
@@ -121,6 +122,19 @@ private struct RootView: View {
                     Text(status).font(.footnote)
                 }
             }
+
+            Section("録画") {
+                NavigationLink {
+                    RecordingsView(control: model.recording)
+                } label: {
+                    Label("録画を見る", systemImage: "film")
+                }
+                if model.recording.saving {
+                    ProgressView("録画を保存中")
+                } else if let notice = model.recording.notice {
+                    Text(notice).font(.footnote)
+                }
+            }
         }
     }
 }
@@ -157,14 +171,21 @@ private struct CallView: View {
                 if let status = model.status {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
+                if model.recording.saving {
+                    ProgressView("録画を保存中").font(.footnote)
+                } else if let notice = model.recording.notice {
+                    Text(notice).font(.footnote).foregroundStyle(.secondary)
+                }
 
-                HStack(spacing: 25) {
+                HStack(spacing: 20) {
                     callButton(model.microphoneOn ? "マイクON" : "マイクOFF",
                                icon: model.microphoneOn ? "mic.fill" : "mic.slash.fill") { model.toggleMicrophone() }
                         .disabled(model.localVideo == nil || model.phase == .ending)
                     callButton(model.cameraOn ? "カメラON" : "カメラOFF",
                                icon: model.cameraOn ? "video.fill" : "video.slash.fill") { model.toggleCamera() }
                         .disabled(model.localVideo == nil || model.changingCamera || model.phase == .ending)
+                    callButton("録画", icon: "record.circle", tint: .red) { model.recording.request() }
+                        .disabled(!model.recording.available || model.recording.stage != .idle || model.recording.saving)
                     callButton("終了", icon: "phone.down.fill", tint: .red) { model.end() }
                         .disabled(model.phase == .ending)
                 }

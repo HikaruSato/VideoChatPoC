@@ -54,6 +54,7 @@ final class CallModel {
     }
 
     private let store: AttemptStore
+    let recording = RecordingControl()
     private var trial: Trial?
     private var latestRaw: AttemptExport.UnmaskedAttempt?
     private(set) var phase = Phase.idle
@@ -148,6 +149,7 @@ final class CallModel {
         current.events = events.continuation
         let peer = try MediaPeer(settings: settings) { event in events.continuation.yield(event) }
         current.peer = peer
+        recording.bind(to: peer)
         current.mediaTask = Task { [weak self, weak current] in
             for await event in events.stream {
                 guard let self, let current, self.active(current) else { return }
@@ -202,7 +204,10 @@ final class CallModel {
             setDeadline(for: current, seconds: 30, code: "ice_timeout")
             save(current)
             startSampling(current)
-            if role == "caller" { try await sendSDP("offer", trial: current, peer: peer) }
+            if role == "caller" {
+                if peer.createRecordingChannel() { recording.setChannelOpen(true) }
+                try await sendSDP("offer", trial: current, peer: peer)
+            }
         case "offer", "answer":
             guard current.ready != nil, let sdp = message.sdp else { throw CallError("invalid_sdp") }
             try await peer.remoteDescription(message.type, sdp: sdp)
@@ -252,6 +257,13 @@ final class CallModel {
             }
         case .remoteVideo(let video):
             remoteVideo = video.track
+            current.peer?.updateRecordingVideo(video.track)
+        case .recordingChannel(let remote):
+            if current.peer?.acceptRecordingChannel(remote.channel) == true { recording.setChannelOpen(true) }
+        case .recordingChannelState(let isOpen):
+            recording.setChannelOpen(isOpen)
+        case .recordingMessage(let message):
+            recording.receive(message)
         case .gatherError(let code):
             if !iceErrorCodes.contains(code) {
                 iceErrorCodes.append(code)
@@ -274,10 +286,12 @@ final class CallModel {
                     save(current)
                 }
                 phase = .connected
+                recording.setConnected(true)
                 current.deadline?.cancel()
                 requestSample(current)
             case .disconnected where current.connected != nil:
                 phase = .disconnected
+                recording.setConnected(false)
                 setDeadline(for: current, seconds: 10, code: "media_disconnected")
             case .failed:
                 finish(current, error: CallError("ice_failed"))
@@ -393,6 +407,7 @@ final class CallModel {
     private func finish(_ current: Trial, error: CallError, immediate: Bool = false) {
         guard active(current) else { return }
         current.ending = true
+        recording.endCall()
         current.deadline?.cancel()
         current.statsTask?.cancel()
         current.outbound?.finish()
