@@ -60,6 +60,9 @@ enum MediaEvent: Sendable {
     case peer(PeerState)
     case remoteVideo(RemoteVideo)
     case gatherError(Int)
+    case recordingChannel(RemoteRecordingChannel)
+    case recordingChannelState(Bool)
+    case recordingMessage(RecordingMessage)
 }
 
 private final class MediaDelegate: NSObject, RTCPeerConnectionDelegate, Sendable {
@@ -93,24 +96,33 @@ private final class MediaDelegate: NSObject, RTCPeerConnectionDelegate, Sendable
     func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceGatheringState) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
-    func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {}
+    func peerConnection(_ peerConnection: RTCPeerConnection, didOpen dataChannel: RTCDataChannel) {
+        if dataChannel.label == RecordingMessage.channelLabel {
+            publish(.recordingChannel(RemoteRecordingChannel(channel: dataChannel)))
+        }
+    }
 }
 
 @MainActor
 final class MediaPeer {
+    private static let audioTap = CallAudioTap()
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
-        let audio = RTCAudioSessionConfiguration.webRTC()
-        audio.categoryOptions.insert(.defaultToSpeaker)
-        RTCAudioSessionConfiguration.setWebRTC(audio)
         return RTCPeerConnectionFactory(
             encoderFactory: RTCDefaultVideoEncoderFactory(),
-            decoderFactory: RTCDefaultVideoDecoderFactory()
+            decoderFactory: RTCDefaultVideoDecoderFactory(),
+            audioDevice: CallAudioDevice(tap: audioTap)
         )
     }()
 
     private let pc: RTCPeerConnection
     private let delegate: MediaDelegate
+    private let recordingChannelDelegate: RecordingChannelDelegate
+    private var recordingChannel: RTCDataChannel?
+    private var activeRecorder: CallMovieWriter?
+    private var localSink: RecordingVideoSink?
+    private var remoteSink: RecordingVideoSink?
+    private var remoteVideo: RTCVideoTrack?
     private let capturer: RTCCameraVideoCapturer
     private let audio: RTCAudioTrack
     let localVideo: RTCVideoTrack
@@ -130,6 +142,8 @@ final class MediaPeer {
                                                   credential: settings.turnPassword))
         }
         delegate = MediaDelegate(publish: publish)
+        recordingChannelDelegate = RecordingChannelDelegate(publish: publish)
+        Self.audioTap.enableMicrophone(true)
         let factory = Self.factory
         guard let pc = factory.peerConnection(with: config, constraints: Self.constraints, delegate: delegate) else {
             throw CallError("rtc_setup")
@@ -159,12 +173,65 @@ final class MediaPeer {
     }
 
     func setMicrophone(_ enabled: Bool) {
+        Self.audioTap.enableMicrophone(enabled && !stopped)
         audio.isEnabled = enabled && !stopped
+    }
+
+    func createRecordingChannel() -> Bool {
+        let config = RTCDataChannelConfiguration()
+        config.isOrdered = true
+        guard let channel = pc.dataChannel(forLabel: RecordingMessage.channelLabel, configuration: config) else {
+            return false
+        }
+        return acceptRecordingChannel(channel)
+    }
+
+    func acceptRecordingChannel(_ channel: RTCDataChannel) -> Bool {
+        guard !stopped, recordingChannel == nil, channel.label == RecordingMessage.channelLabel else { return false }
+        recordingChannel = channel
+        channel.delegate = recordingChannelDelegate
+        return channel.readyState == .open
+    }
+
+    func sendRecordingMessage(_ message: RecordingMessage) -> Bool {
+        guard let recordingChannel, recordingChannel.readyState == .open,
+              let data = try? JSONEncoder().encode(message) else { return false }
+        return recordingChannel.sendData(RTCDataBuffer(data: data, isBinary: false))
+    }
+
+    func updateRecordingVideo(_ track: RTCVideoTrack) {
+        if let remoteSink {
+            remoteVideo?.remove(remoteSink)
+            track.add(remoteSink)
+        }
+        remoteVideo = track
+    }
+
+    func attachRecorder(_ writer: CallMovieWriter) {
+        writer.allowLocalVideo(localVideo.isEnabled)
+        activeRecorder = writer
+        let local = RecordingVideoSink(writer: writer, side: .local)
+        let remote = RecordingVideoSink(writer: writer, side: .remote)
+        localSink = local
+        remoteSink = remote
+        localVideo.add(local)
+        remoteVideo?.add(remote)
+        Self.audioTap.route(to: writer)
+    }
+
+    func detachRecorder() {
+        Self.audioTap.route(to: nil)
+        if let localSink { localVideo.remove(localSink) }
+        if let remoteSink { remoteVideo?.remove(remoteSink) }
+        localSink = nil
+        remoteSink = nil
+        activeRecorder = nil
     }
 
     func setCamera(_ enabled: Bool) async throws {
         guard !stopped else { throw CancellationError() }
         guard enabled else {
+            activeRecorder?.allowLocalVideo(false)
             localVideo.isEnabled = false
             await capturer.stopCapture()
             return
@@ -188,6 +255,7 @@ final class MediaPeer {
         }
         guard !stopped else { throw CancellationError() }
         localVideo.isEnabled = true
+        activeRecorder?.allowLocalVideo(true)
     }
 
     private func formatScore(_ format: AVCaptureDevice.Format) -> Int {
@@ -245,6 +313,10 @@ final class MediaPeer {
     func close() async {
         guard !stopped else { return }
         stopped = true
+        detachRecorder()
+        recordingChannel?.delegate = nil
+        recordingChannel?.close()
+        recordingChannel = nil
         audio.isEnabled = false
         localVideo.isEnabled = false
         pc.delegate = nil
