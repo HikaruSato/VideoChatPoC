@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VideoChat PoC</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/client.js"></script>
+</head>
+<body>
+  <main>
+    <header><p>MODE A · P2P ONLY</p><h1>VideoChat PoC</h1></header>
+    <form id="join">
+      <label for="room">ルームID</label>
+      <div class="controls">
+        <input id="room" autocomplete="off" spellcheck="false" pattern="[0-9a-fA-F]{32}" maxlength="32" required>
+        <button id="generate" type="button">生成</button>
+        <button id="start" type="submit">通話開始</button>
+      </div>
+    </form>
+    <p id="status" role="status">ルームIDを共有して接続</p>
+    <div class="videos">
+      <figure><video id="remote" autoplay playsinline></video><figcaption>相手</figcaption></figure>
+      <figure><video id="local" autoplay playsinline muted></video><figcaption>自分</figcaption></figure>
+    </div>
+    <div class="controls">
+      <button id="mic" aria-pressed="false" disabled>マイクをオフ</button>
+      <button id="camera" aria-pressed="false" disabled>カメラをオフ</button>
+      <button id="end" disabled>終了</button>
+    </div>
+  </main>
+</body>
+</html>
