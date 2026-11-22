@@ -1,0 +1,4 @@
+{
+  "app": "npm run build && node dist/app.js",
+  "context": { "@aws-cdk/core:validateAgainstDefaultRules": true }
+}

@@ -61,7 +61,28 @@ cloudflared tunnel --url http://127.0.0.1:8080
 
 表示された `https://<名前>.trycloudflare.com` をブラウザで開き、iPhoneには `wss://<名前>.trycloudflare.com/ws` を入力する。URLは起動ごとに変わる。アプリの平文WSは開発用のプライベートIPv4、localhost、`.local` に限定している。このHTTPトンネルを通るのはシグナリングと検証ページの通信で、メディア経路とTURNポートは独立している。[Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) · [WebSockets](https://developers.cloudflare.com/network/websockets/)
 
-ローカル検証が完了したら、同じNode.jsサービスをTLS終端の背後に置くAWS CDK構成へ進む。今回のリポジトリはローカルとトンネルによる検証構成。
+## AWSにデプロイ
+
+`infra/` のCDKスタック `VideoChatPoC` は、CloudFrontの標準ドメインでブラウザ版をHTTPS、シグナリングをWSSで公開する。CloudFront VPCオリジンから、プライベートサブネットのEC2のNode.jsサービスへ転送する。EC2はパブリックIPを持たず、S3ゲートウェイエンドポイント経由でシグナリングの配布物とAmazon Linuxのパッケージを取得する。WebRTCのメディア経路は端末間の直接接続、または端末側で別途設定したTURNを使う。[CloudFront VPCオリジンのWebSocket対応](https://aws.amazon.com/about-aws/whats-new/2026/05/amazon-cloudfront-websockets-vpc-origins/)
+
+Node.js 24とAWS CLIが必要。デプロイ先のアカウントとリージョンで、CDKのブートストラップを済ませておく。東京リージョンではCloudFront VPCオリジンが使えるAZを指定する。以下は `ap-northeast-1a` のAZ IDが `apne1-az4` の環境の例。[CDKのブートストラップ](https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping-env.html) · [VPCオリジンの対応AZ](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html)
+
+```bash
+npm ci --prefix signaling
+npm ci --prefix infra
+npm --prefix infra run package:signaling
+AWS_PROFILE=default AWS_REGION=ap-northeast-1 npm --prefix infra run cdk -- deploy -c availabilityZone=ap-northeast-1a
+```
+
+配布内容を更新するときは再度 `package:signaling` を実行してからデプロイする。更新時はCloudFrontのURLを維持してEC2とVPCオリジンを切り替える。ルームは単一プロセスのメモリに保持するため、切り替え時の通話には再参加が必要になる。
+
+CloudFormation出力の `BrowserUrl` をブラウザで開き、iPhoneのシグナリングURLには `WebSocketUrl` を入力する。疎通は次のコマンドで確認できる。
+
+```bash
+node signaling/scripts/smoke.mjs https://<CloudFrontのドメイン>
+```
+
+確認項目はヘルスチェック、ブラウザ版、WebSocket接続、同一ルームの2台参加、3台目の拒否、SDP・ICEの転送、切断通知。東京の `t4g.nano` と8 GBのgp3を730時間換算すると、固定費の目安は **月額4.71 USD**。S3・CloudFrontの従量分や税は別。検証が終わって環境が不要になったら、同じAWSプロファイルとAZ指定で `cdk destroy` を実行する。[EC2料金](https://aws.amazon.com/ec2/pricing/on-demand/) · [EBS料金](https://aws.amazon.com/ebs/pricing/) · [CloudFront料金](https://aws.amazon.com/cloudfront/pricing/)
 
 ## STUN / TURN
 
@@ -141,6 +162,7 @@ no-multicast-peers
 | StatsとJSONの単体テスト | Swiftの5件成功。選択ペア、IPv4/IPv6とTURNの判定、カウンター、IPマスクを確認。 |
 | iOSのビルドと起動 | Xcode 27.1で実機・シミュレーター向けにビルドし、iPhone 16eとシミュレーターで起動を確認。Xcode 27.2でのビルドは未確認。 |
 | ブラウザ同士 | Chromeのテストメディアで双方向の映像・音声、直接ICE候補、マイク・カメラ切替、切断通知を確認。 |
+| AWS 東京リージョン | CloudFrontの公開HTTPS/WSSでブラウザページ、2台参加、3台目の拒否、SDP・ICE転送、切断通知を確認。Chrome同士の双方向通話もMode Aで成立。 |
 | iPhone 16e × Chrome | Mode Aで双方向の映像・音声と終了通知を確認。WSSでシグナリングし、メディアはP2Pで接続。iPhoneの選択ペアは当初TCPで、通話中にIPv4/UDPへ切り替わった。 |
 | 実機の検証ログ | 接続0.986秒、通話33.959秒、送信7,495,247バイト、受信2,305,189バイトを記録。経路変更とIPマスクを確認。 |
 | iPhone 16e × iPhone SE（第3世代、iOS 26.2） | Mode AでP2P通話が成立。両端末で同じ試行IDを照合し、最終選択ペアの両候補が `host`・IPv4・UDPであることを確認。接続は16eで1.207秒、SEで0.974秒。通話は約6.9秒。 |

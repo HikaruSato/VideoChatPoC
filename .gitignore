@@ -10,3 +10,5 @@ xcuserdata/
 !.env.example
 *.local.conf
 exports/
+cdk.out/
+cdk.context.json

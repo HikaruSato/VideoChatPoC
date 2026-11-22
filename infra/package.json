@@ -1,0 +1,21 @@
+{
+  "name": "videochat-poc-infra",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "package:signaling": "npm --prefix ../signaling run build && node scripts/package-signaling.mjs",
+    "cdk": "cdk"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.278.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "aws-cdk": "2.1149.0",
+    "typescript": "6.0.3"
+  }
+}
