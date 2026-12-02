@@ -21,16 +21,31 @@ struct CallSettings {
     }
 
     var roomID: String { room.trimmed.lowercased() }
+    var hasValidRoomID: Bool { roomID.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil }
     var stunURLs: [String] { stun.splitURLs }
     var turnURLs: [String] { mode == .direct ? [] : turn.splitURLs }
     var hasTURN: Bool { !turnURLs.isEmpty }
     var hasTURNCredentials: Bool { hasTURN && !turnUser.trimmed.isEmpty && !turnPassword.isEmpty }
 
+    var webInvitation: String? {
+        guard mode == .direct, hasValidRoomID, let signaling = try? signalingURL(),
+              var page = URLComponents(url: signaling, resolvingAgainstBaseURL: false),
+              page.scheme?.lowercased() == "wss" else { return nil }
+        page.scheme = "https"
+        page.path = "/"
+        guard let url = page.url else { return nil }
+        return """
+        このURLをブラウザで開いてください。
+        \(url.absoluteString)
+
+        ルームID \(roomID)
+        ルームIDを入力し、カメラとマイクを許可して「通話開始」を押してください。
+        """
+    }
+
     func validate() throws -> URL {
         let url = try signalingURL()
-        guard roomID.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil else {
-            throw CallError("invalid_room")
-        }
+        guard hasValidRoomID else { throw CallError("invalid_room") }
         guard !stunURLs.isEmpty, stunURLs.allSatisfy({ Self.validICEURL($0, schemes: ["stun", "stuns"]) }) else {
             throw CallError("invalid_stun")
         }

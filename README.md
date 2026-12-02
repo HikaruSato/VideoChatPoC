@@ -85,7 +85,9 @@ AWS_PROFILE=default AWS_REGION=ap-northeast-1 npm --prefix infra run cdk -- depl
 
 配布内容を更新するときは再度 `package:signaling` を実行してからデプロイする。更新時はCloudFrontのURLを維持してEC2とVPCオリジンを切り替える。ルームは単一プロセスのメモリに保持するため、切り替え時の通話には再参加が必要になる。
 
-CloudFormation出力の `BrowserUrl` をブラウザで開き、iPhoneのシグナリングURLには `WebSocketUrl` を入力する。疎通は次のコマンドで確認できる。
+CloudFormation出力の `BrowserUrl` をブラウザで開き、iPhoneのシグナリングURLには `WebSocketUrl` を入力する。ブラウザの相手を招待するには、iPhoneでMode Aを選んでルームIDを生成し、**Web招待をコピー** を押す。Web版のURLとルームIDが入った案内文をメッセージに貼り付けて送れる。
+
+疎通は次のコマンドで確認できる。
 
 ```bash
 node signaling/scripts/smoke.mjs https://<CloudFrontのドメイン>

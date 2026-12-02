@@ -1,5 +1,6 @@
 import CoreTransferable
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 @preconcurrency import WebRTC
 
@@ -25,6 +26,7 @@ private struct RootView: View {
     @State private var settings = CallSettings()
     @State private var formError: String?
     @State private var showDebug = false
+    @State private var didCopyWebInvitation = false
 
     var body: some View {
         NavigationStack {
@@ -48,6 +50,7 @@ private struct RootView: View {
         .onAppear {
             if settings.server.isEmpty { settings.server = lastServer }
         }
+        .onChange(of: settings.webInvitation) { _, _ in didCopyWebInvitation = false }
     }
 
     private var connection: some View {
@@ -73,12 +76,23 @@ private struct RootView: View {
                     }
                     Spacer()
                     if !settings.roomID.isEmpty {
-                        ShareLink(item: settings.roomID) { Label("共有", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: settings.roomID) { Label("IDを共有", systemImage: "square.and.arrow.up") }
                     }
                 }
                 .buttonStyle(.borderless)
                 Picker("検証モード", selection: $settings.mode) {
                     ForEach(CallMode.allCases) { Text($0.label).tag($0) }
+                }
+                if let invitation = settings.webInvitation {
+                    Button("Web招待をコピー", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = invitation
+                        didCopyWebInvitation = true
+                    }
+                    if didCopyWebInvitation {
+                        Text("Web招待文をコピーしました。").font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else if settings.hasValidRoomID {
+                    Text("Web招待には公開WSSのURLとMode Aを使います。").font(.footnote).foregroundStyle(.secondary)
                 }
             }
 
