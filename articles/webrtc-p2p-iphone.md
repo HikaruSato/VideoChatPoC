@@ -248,7 +248,49 @@ IPv4とIPv6はIPアドレスの形式です。UDPはデータを送る通信方�
 
 IPv6で直接つながった例では、発信側のiPhoneが6,207,295バイトを送り、8,633,203バイトを受け取りました。IPv4で直接つながった例はiPhone同士の通話です。
 
-経路は、WebRTCの統計から実際に選ばれた候補ペアを読んで判定しました。片側でも `relay` ならTURN中継です。IPの種類は、両側の候補が同じ種類のときにIPv4またはIPv6として記録しました。表の最後の例は相手側のアドレス情報が取れなかったため、P2P・UDPまで確認できています。[WebRTC統計仕様の選択ペアの項目](https://www.w3.org/TR/webrtc-stats/#dom-rtctransportstats-selectedcandidatepairid)
+#### コードでは実際に選ばれた経路をどう確かめる？
+
+通話に使われた経路は、iPhone側で `RTCPeerConnection.statistics` を読んで確かめます。WebRTCの統計にある通信経路の情報（`transport`）から `selectedCandidatePairId` を取得し、そのIDで候補ペアを引きます。ペアには自分側と相手側それぞれの候補IDが入っているので、そこから両端の候補を取得できます。[WebRTC統計仕様の選択ペアの項目](https://www.w3.org/TR/webrtc-stats/#dom-rtctransportstats-selectedcandidatepairid)
+
+```swift
+let selectedIDs = Set(transports.values.compactMap { $0.text("selectedCandidatePairId") })
+let allSelected = transports.values.allSatisfy { $0.text("selectedCandidatePairId") != nil }
+let pair: Stat? = allSelected && selectedIDs.count == 1 ? selectedIDs.first.flatMap { stats[$0] } : nil
+var metrics = CallMetrics()
+if let pair, pair.type == "candidate-pair", let id = selectedIDs.first {
+    let local = pair.text("localCandidateId").flatMap { stats[$0] }
+    let remote = pair.text("remoteCandidateId").flatMap { stats[$0] }
+    metrics.pair = CandidatePair(
+        id: id,
+        local: CandidateMetric(stat: local?.type == "local-candidate" ? local : nil),
+        remote: CandidateMetric(stat: remote?.type == "remote-candidate" ? remote : nil)
+    )
+}
+```
+
+この抜粋では、調べた `transport` の選択先がすべて同じペアIDを指しているときに、その1組を結果に入れています。
+
+- P2PかTURN経由かは候補種別で判定します。片側でも `relay` ならTURN中継です。両側とも `host`、`srflx`、`prflx` のいずれかならP2Pです。
+- IPv4かIPv6かは、両端の候補のIPアドレスをそれぞれ解析して判定します。両方がIPv4ならIPv4、両方がIPv6ならIPv6です。片側のアドレスを取得できない場合は「不明」にします。
+
+```swift
+var route: RouteKind? {
+    if local.type == "relay" || remote.type == "relay" { return .relay }
+    if local.type != nil && remote.type != nil { return .p2p }
+    return nil
+}
+
+var familyLabel: String {
+    guard let local = local.family, let remote = remote.family else { return "不明" }
+    return local == remote ? local.label : "混在"
+}
+```
+
+実測表の最後の例では、候補種別と通信方式からP2P・UDPまで確認できました。相手側のIPアドレスを取得できなかったので、IPの種類は「不明」です。
+
+- [iPhoneでWebRTCの統計を取得する（MediaPeer.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/MediaPeer.swift#L298)
+- [選択された候補ペアと両端の候補を取得する（Stats.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/Core/Stats.swift#L159)
+- [候補のIPアドレスと種別から経路を判定する（Stats.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/Core/Stats.swift#L38)
 
 ## インフラコスト
 
