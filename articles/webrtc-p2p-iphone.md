@@ -107,6 +107,13 @@ sequenceDiagram
 - このPoCでは先にルームに入った端末がOfferを作り、EC2が同じルームの相手に届けます。
 - 映像・音声の形式をやり取りするのと並行して、通信先の候補も見つかり次第、同じWebSocketで相手に送ります。[WebRTC公式の接続手順](https://webrtc.org/getting-started/peer-connections)
 
+シグナリングの実装はGitHubで読めます。
+
+- [ルーム参加と同じルームの相手への転送（server.ts）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/signaling/src/server.ts#L135)
+- [iPhoneが受け取った提案・返答・候補の処理（CallModel.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/CallModel.swift#L191)
+- [WebSocketで送受信するJSONの定義（Signaling.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/Signaling.swift#L149)
+- [WebRTC SDKを呼び出す提案・返答の生成（MediaPeer.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/MediaPeer.swift#L266)
+
 ### 2. 映像をどこに送れば相手に届く？
 
 たとえば自宅のiPhoneのIPアドレスが `192.168.x.x` の場合、ルーターが外への通信に使うIPアドレスやポート番号を書き換えます。この仕組みをNATと呼びます。外にいる相手に送り先を知らせるため、まずSTUNで外からどう見えるかを調べます。
