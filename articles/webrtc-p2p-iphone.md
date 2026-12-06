@@ -171,6 +171,36 @@ sequenceDiagram
 | 相手との確認パケットのやり取りで、新しい送り先を知る | `prflx` |
 | TURNから中継用の送り先を借りる | `relay` |
 
+#### コードではICE候補をどう渡す？
+
+Aが見つけたICE候補は、`candidate` メッセージでEC2に届きます。サーバーは候補の形式を確認し、OfferやAnswerと同じように、同じルームの相手（`peer`）へ転送します。
+
+```ts
+case 'candidate': {
+  const candidate = candidateFrom(message);
+  if (!candidate) return error(socket, 'invalid_candidate');
+  send(peer, { type: 'candidate', ...candidate });
+  return;
+}
+```
+
+Bは受け取った候補を、相手のSDPが設定済みならすぐにWebRTCへ登録します。まだなら `remoteCandidates` に貯めて、OfferやAnswerを設定した直後にまとめて登録します。
+
+```swift
+if peer.hasRemoteDescription {
+    try await peer.addCandidate(candidate)
+} else {
+    guard current.remoteCandidates.count < 512 else { throw CallError("invalid_candidate") }
+    current.remoteCandidates.append(candidate)
+}
+```
+
+Swift側の `peer.addCandidate` はWebRTC SDKを呼び出します。登録された候補を使って実際に疎通を確かめるのはWebRTCです。
+
+- [EC2で候補を受け取り、相手へ転送する（server.ts）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/signaling/src/server.ts#L185)
+- [iPhoneで候補を受け取り、SDPが揃ったら登録する（CallModel.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/CallModel.swift#L211)
+- [WebRTC SDKへ候補を渡す（MediaPeer.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/MediaPeer.swift#L289)
+
 ### 3. ルームに入れたのに、相手の顔が映らないときは？
 
 同じルームに入れた時点で確認できるのは、両端末からAWSのサーバーに届いたことです。端末同士の通信が通らない場面には、たとえば次があります。
