@@ -110,6 +110,9 @@ sequenceDiagram
 
 ルームの参加状況はNode.jsのメモリに持たせました。ルーム管理用のデータベースは不要ですが、サーバーを再起動すると参加状態が消えるため、端末はルームに入り直します。
 
+![検証モード「A · P2P Only」を選んだiPhoneアプリの接続画面](/images/webrtc-p2p-iphone/ios-setup-redacted.png =360x)
+*実機検証に使ったiPhoneアプリの接続画面。サーバーのURLはマスクしています。*
+
 ### AWSには何を置いた？
 
 - **CloudFront** がインターネット側の入口です。ブラウザはHTTPSでページを取得し、両端末はWSSで通話の準備をします。CloudFrontからは「VPCオリジン」という接続を使い、公開IPを持たないEC2にリクエストを届けます。
