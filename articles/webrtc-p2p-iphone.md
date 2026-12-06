@@ -8,41 +8,19 @@ published: false
 
 ## 経緯
 
-* 1対1のビデオ通話環境をゼロから作ったら、どのくらいかかるんだろう。個人でも運営できるか試してみたかった。
-* IPv6が使えるなら、映像と音声を端末同士で直接やり取りして、中継サーバーなしで通話できるのでは。中継費がかからなければ、運用費もかなり抑えられそうだと思い、実機で確かめることにした。
-* AIと一緒にコードを書ける今なら、iPhoneアプリとAWSの環境を作って、手元の端末で試すところまで気軽にできそう。
+1対1のビデオ通話をゼロから作ると、個人でも運営できるくらいの費用に収まるのか気になっていました。IPv6で端末同士が直接つながれば、映像と音声を中継する費用は抑えられそうです。AIと一緒にコードを書ける今なら、iPhoneアプリとAWSの環境を作って、手元の端末で確かめるところまでできそうだと思い、試作しました。
 
 実機検証では、モバイル回線同士でTURNによる中継を使わず、IPv4とIPv6の両方でビデオ通話が成立しました。月50万人が1人あたり月20分使うと仮定した試算では、シグナリング費を含めて、直接通話のみなら月約1.4万円、通話時間の10%を中継するなら月約6.2万円でした。
 
 今回の検証は通話経路と費用に絞りました。ユーザー認証や不正利用対策など、本番運用に向けたセキュリティの設計・検証と、それにかかる費用は対象外です。
 
+先に数字を見たい方は、[実機の結果](#検証した組み合わせ)と[月額の試算](#インフラコスト)から読めます。
+
 ## 試作した検証環境
-
-### 通話に出てくる3つの用語
-
-- WebSocketは、端末とサーバーが接続を開いたまま、互いにメッセージを送れる通信方式です。このアプリでは、対応する映像・音声の形式や、通信先の候補を相手に伝えるために使います。この情報交換をシグナリングと呼びます。URLの先頭が `ws://` なら平文、`wss://` なら暗号化されたWebSocketです。
-- STUN（スタン）は、端末が外のネットワークからどう見えるかを調べる仕組みです。サーバーに問い合わせると、そのサーバーから見えたIPアドレスとポート番号が返ってきます。[STUNの仕様](https://www.rfc-editor.org/rfc/rfc8489.html#section-6.3)
-- TURN（ターン）は、端末間の直接通信が通らないときに備えて、中継サーバー上の送り先を借りる仕組みです。図は、iPhone Aが中継用のIPアドレスとポートを借り、その経路で通話する例です。[TURNの仕様](https://www.rfc-editor.org/rfc/rfc8656.html#section-2)
-
-```mermaid
-sequenceDiagram
-    participant A as iPhone A
-    participant T as TURNサーバー
-    participant B as iPhone B
-    A->>T: 中継用の送り先を借りる
-    T-->>A: IPアドレスとポートを割り当てる
-    Note over A,B: Aはシグナリング経由でBに中継先を知らせる
-    B->>T: 中継先に映像・音声を送る
-    T->>A: Bの映像・音声を届ける
-    A->>T: B宛てに映像・音声を送る
-    T->>B: Aの映像・音声を届ける
-```
-
-ブラウザ版では `https://<ドメイン>/` で通話ページを開くと、ページ内のJavaScriptが `wss://<ドメイン>/ws` に接続します。末尾の `/ws` は、このアプリで決めたシグナリングの受付パスです。
 
 ### 構成図
 
-図の太線は、実機検証で映像と音声が端末間を直接流れた経路です。
+端末はAWSのサーバーを通して、通話の準備に必要な情報を交換します。この交換をシグナリングと呼びます。直接つながった通話では、図の太線のように映像と音声が端末間を流れます。
 
 ```mermaid
 flowchart TB
@@ -56,7 +34,7 @@ flowchart TB
     CF <-->|WebSocketを中継| EC
 ```
 
-CloudFrontは公開側の入口です。各端末からのWSSを、VPCオリジン経由で東京のEC2に取り次ぎます。ブラウザ版のページも同じCloudFrontのドメインから取得できます。各端末が外から見える送り先を調べるときは、CloudflareのSTUNを使います。
+各端末はCloudFrontにWSS（暗号化されたWebSocket）で接続します。CloudFrontはその接続をVPCオリジン経由で東京のEC2に取り次ぎます。ブラウザ版のページも同じCloudFrontのドメインから開けます。
 
 ### 各アプリは何を担当する？
 
@@ -66,11 +44,15 @@ CloudFrontは公開側の入口です。各端末からのWSSを、VPCオリジ�
 | ブラウザ | HTML・JavaScript ＋ ブラウザ標準のWebRTC | iPhoneと同じルームに参加して、ブラウザから通話する |
 | EC2 | Node.js・TypeScript ＋ WebSocketライブラリ `ws` | ブラウザ版を配信し、同じルームにいる端末間で通話の準備に必要な情報を取り次ぐ |
 
-![検証モード「A · P2P Only」を選んだiPhoneアプリの接続画面](/images/webrtc-p2p-iphone/ios-setup-redacted.png =360x)
-*実機検証に使ったiPhoneアプリの接続画面。サーバーのURLはマスクしています。*
+手元で動かす場合は、GitHubのREADMEにiPhoneとブラウザで試す手順があります。[ローカルで動かす](https://github.com/HikaruSato/VideoChatPoC#ローカルで動かす)
 
-### 1. 同じルームに入ると何を交換する？
+### 通話の準備で使う仕組み
 
+- WebSocketは、端末とサーバーが接続を開いたまま、どちらからでもメッセージを送れる通信方式です。このPoCでは、対応する映像・音声の形式や、通信先の候補を相手に伝えるために使います。URLが `ws://` なら平文、`wss://` ならTLSで暗号化されたWebSocketです。
+- STUN（スタン）は、端末が外のネットワークからどう見えるかを調べる仕組みです。端末がCloudflareのSTUNサーバーに問い合わせると、サーバーから見えたIPアドレスとポート番号が返ります。[STUNの仕様](https://www.rfc-editor.org/rfc/rfc8489.html#section-6.3)
+- TURN（ターン）は、中継サーバー上の送り先を借り、そこを経由して映像と音声を届ける仕組みです。P2P Onlyは直接つながる経路だけを試し、P2P＋TURNは中継経路も候補に入れます。[TURNの仕様](https://www.rfc-editor.org/rfc/rfc8656.html#section-2)
+
+:::details シグナリングの流れとOffer／Answerの転送
 ```mermaid
 sequenceDiagram
     participant A as iPhone A
@@ -127,9 +109,9 @@ if (message.type === 'offer' || message.type === 'answer') {
 - [iPhoneが受け取った提案・返答・候補の処理（CallModel.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/CallModel.swift#L191)
 - [WebSocketで送受信するJSONの定義（Signaling.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/Signaling.swift#L149)
 - [WebRTC SDKを呼び出す提案・返答の生成（MediaPeer.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/MediaPeer.swift#L266)
+:::
 
-### 2. 映像をどこに送れば相手に届く？
-
+:::details STUNで送り先を調べ、ICE候補を相手に渡す流れ
 たとえば自宅のiPhoneのIPアドレスが `192.168.x.x` の場合、ルーターが外への通信に使うIPアドレスやポート番号を書き換えます。この仕組みをNATと呼びます。外にいる相手に送り先を知らせるため、まずSTUNで外からどう見えるかを調べます。
 
 ```mermaid
@@ -171,8 +153,6 @@ sequenceDiagram
 | 相手との確認パケットのやり取りで、新しい送り先を知る | `prflx` |
 | TURNから中継用の送り先を借りる | `relay` |
 
-#### コードではICE候補をどう渡す？
-
 Aが見つけたICE候補は、`candidate` メッセージでEC2に届きます。サーバーは候補の形式を確認し、OfferやAnswerと同じように、同じルームの相手（`peer`）へ転送します。
 
 ```ts
@@ -200,39 +180,40 @@ Swift側の `peer.addCandidate` はWebRTC SDKを呼び出します。登録さ�
 - [EC2で候補を受け取り、相手へ転送する（server.ts）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/signaling/src/server.ts#L185)
 - [iPhoneで候補を受け取り、SDPが揃ったら登録する（CallModel.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/CallModel.swift#L211)
 - [WebRTC SDKへ候補を渡す（MediaPeer.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/MediaPeer.swift#L289)
+:::
 
-### 3. ルームに入れたのに、相手の顔が映らないときは？
-
+:::details ルームに入れても映像が映らない場合と、TURN中継の流れ
 同じルームに入れた時点で確認できるのは、両端末からAWSのサーバーに届いたことです。端末同士の通信が通らない場面には、たとえば次があります。
 
 - 会社や施設のWi-Fiで、WebページやWSSは使えても、インターネット上の相手端末へ直接UDPを送る通信がファイアウォールで遮断される場合。IPv6でも、フィルタリングの設定によっては直接通信が止まります。
 - ルーターや携帯回線のNATが送り先ごとに外側のポートを変える場合。たとえばSTUNへの問い合わせで外から見えたポートが「ポートA」でも、相手端末への通信では「ポートB」が割り当てられ、相手がポートAに送っても届かないことがあります。
 
-ICEが通れる直接経路を見つけられず、TURNを通る経路が使えれば、映像と音声を中継できます。[TURNが必要になるネットワークの例](https://www.rfc-editor.org/rfc/rfc8656.html#section-1)
+ICEで直接つながる経路が見つからなくても、TURNの中継経路が使えれば通話できます。図は、iPhone Aが中継用のIPアドレスとポートを借り、その経路で通話する例です。[TURNが必要になるネットワークの例](https://www.rfc-editor.org/rfc/rfc8656.html#section-1)
 
-P2P Onlyは端末同士が直接つながる経路だけを試します。P2P＋TURNは、直接経路に加えて中継経路も候補に入れます。
+```mermaid
+sequenceDiagram
+    participant A as iPhone A
+    participant T as TURNサーバー
+    participant B as iPhone B
+    A->>T: 中継用の送り先を借りる
+    T-->>A: IPアドレスとポートを割り当てる
+    Note over A,B: Aはシグナリング経由でBに中継先を知らせる
+    B->>T: 中継先に映像・音声を送る
+    T->>A: Bの映像・音声を届ける
+    A->>T: B宛てに映像・音声を送る
+    T->>B: Aの映像・音声を届ける
+```
+:::
 
 ## 検証した組み合わせ
 
-同じWi-Fi、モバイル回線 × Wi-Fi、モバイル回線同士の3条件で試しました。いずれも直接接続のみの設定（P2P Only）で、WebRTCが選んだ経路を調べました。
+iPhone同士で、モバイル回線同士、同じWi-Fi、モバイル回線とWi-Fiの組み合わせを試しました。全条件でP2P Onlyを使い、WebRTCが実際に通話に使った両端の通信先（選択ペア）を確認しました。
 
-### 同じWi-Fiと、モバイル回線 × Wi-Fi
-
-iPhone 16eとiPhone SE3（第3世代）を同じWi-Fiにつないで一度通話し、片方だけをモバイル回線に切り替えてもう一度かけました。
+選択ペアを見れば、片側でも中継用の候補（`relay`）ならTURN経由、両端とも直接通信の候補ならP2Pと判定できます。IPv4かIPv6かは、両端のIPアドレスから確認しました。
 
 IPv4とIPv6はIPアドレスの形式です。UDPはデータを送る通信方式の一つです。たとえば「IPv4/UDP」は、IPv4の宛先にUDPで送ったという意味です。
 
-| 実測した項目 | 同じWi-Fi | モバイル × Wi-Fi |
-| --- | ---: | ---: |
-| iPhone 16eの接続時間 | 1.207秒 | 0.864秒 |
-| iPhone SE3の接続時間 | 0.974秒 | 0.883秒 |
-| 通話時間 | 約6.9秒 | 約30秒 |
-| 選ばれた候補（自分 ↔ 相手） | 双方 `host`（端末自身のアドレス） | 双方 `host`（端末自身のアドレス） |
-| 最終ペアの通信方式 | IPv4/UDP | IPv4/UDP |
-
-- 接続時間は、各端末が「2人がルームに揃った」と通知されてから、WebRTCが初めて「相手とつながった」と報告するまでです。
-- 回線の組み合わせは手元の操作で記録しました。表は各条件での1通話ずつの実測値です。
-- 表の候補は、同じ通話について2台の記録を照らし合わせ、最後に確認した組み合わせです。
+接続時間は、各端末が「2人がルームに揃った」と通知されてから、WebRTCが初めて「相手とつながった」と報告するまでです。
 
 ### モバイル回線同士
 
@@ -246,10 +227,27 @@ IPv4とIPv6はIPアドレスの形式です。UDPはデータを送る通信方�
 | 接続確立まで | 1.028秒 | 0.690秒 | 0.938秒 |
 | 通話時間 | 40.719秒 | 29.452秒 | 22.805秒 |
 
-IPv6で直接つながった例では、発信側のiPhoneが6,207,295バイトを送り、8,633,203バイトを受け取りました。IPv4で直接つながった例はiPhone同士の通話です。
+IPv6で直接つながった例では、発信側のiPhoneが6,207,295バイトを送り、8,633,203バイトを受け取りました。表の右端も直接通話です。相手側のIPアドレスを取得できなかったため、IPv4かIPv6かは不明としました。
 
-#### コードでは実際に選ばれた経路をどう確かめる？
+### 同じWi-Fiと、モバイル回線 × Wi-Fi
 
+iPhone 16eとiPhone SE3（第3世代）を同じWi-Fiにつないで一度通話し、片方だけをモバイル回線に切り替えてもう一度かけました。
+
+| 実測した項目 | 同じWi-Fi | モバイル × Wi-Fi |
+| --- | ---: | ---: |
+| iPhone 16eの接続時間 | 1.207秒 | 0.864秒 |
+| iPhone SE3の接続時間 | 0.974秒 | 0.883秒 |
+| 通話時間 | 約6.9秒 | 約30秒 |
+| 選ばれた候補（自分 ↔ 相手） | 双方 `host`（端末自身のアドレス） | 双方 `host`（端末自身のアドレス） |
+| 最終ペアの通信方式 | IPv4/UDP | IPv4/UDP |
+
+- 回線の組み合わせは手元の操作で記録しました。表は各条件での1通話ずつの実測値です。
+- 表の候補は、同じ通話について2台の記録を照らし合わせ、最後に確認した組み合わせです。
+
+![検証モード「A · P2P Only」を選んだiPhoneアプリの接続画面](/images/webrtc-p2p-iphone/ios-setup-redacted.png =360x)
+*実機検証に使ったiPhoneアプリの接続画面。サーバーのURLはマスクしています。*
+
+:::details 実際に選ばれた経路をWebRTCの統計とSwiftで確かめる
 通話に使われた経路は、iPhone側で `RTCPeerConnection.statistics` を読んで確かめます。WebRTCの統計にある通信経路の情報（`transport`）から `selectedCandidatePairId` を取得し、そのIDで候補ペアを引きます。ペアには自分側と相手側それぞれの候補IDが入っているので、そこから両端の候補を取得できます。[WebRTC統計仕様の選択ペアの項目](https://www.w3.org/TR/webrtc-stats/#dom-rtctransportstats-selectedcandidatepairid)
 
 ```swift
@@ -286,11 +284,10 @@ var familyLabel: String {
 }
 ```
 
-実測表の最後の例では、候補種別と通信方式からP2P・UDPまで確認できました。相手側のIPアドレスを取得できなかったので、IPの種類は「不明」です。
-
 - [iPhoneでWebRTCの統計を取得する（MediaPeer.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/MediaPeer.swift#L298)
 - [選択された候補ペアと両端の候補を取得する（Stats.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/Core/Stats.swift#L159)
 - [候補のIPアドレスと種別から経路を判定する（Stats.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/Core/Stats.swift#L38)
+:::
 
 ## インフラコスト
 
@@ -328,16 +325,14 @@ EC2＋EBSは `5 × (730 × $0.0216 + 8 × $0.096)` です。WSSの接続開始�
 
 ### 中継が増えると月額はどう変わるか
 
-Cloudflare Realtime TURNからクライアントへ出る課金対象データを、1通話の両端合計で平均2 Mbpsと仮定します。これは中継1分あたり15 MBです。月500万分の10%なら7,500 GB。同社の映像配信サービスと共有する無料枠1,000 GBを全量使えるとすると、TURN費は `(7,500 − 1,000) × $0.05 = $325` です。[TURNの課金対象と単価](https://developers.cloudflare.com/realtime/turn/faq/)・[共有無料枠](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)
+試算では、Cloudflare Realtime TURNから両端末に出ていく課金対象データを、1通話あたり合計で平均2 Mbps（中継1分あたり15 MB）と仮定します。月500万分の10%を中継すると7,500 GBです。同社の映像配信サービスと共有する無料枠1,000 GBを全量使えるとすると、TURN費は `(7,500 − 1,000) × $0.05 = $325` です。[TURNの課金対象と単価](https://developers.cloudflare.com/realtime/turn/faq/)・[共有無料枠](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)
 
 同じ条件で中継率が30%になると月$1,165.80（174,870円）、すべての通話を中継すると月$3,790.80（568,620円）です。どちらもシグナリング費用を含めています。
 
 ## まとめ（わかったこと）
 
-- モバイル回線同士でも、中継を使わずにIPv4/UDPとIPv6/UDPで通話できる例がありました。
-- 利用者のどの組み合わせでもIPv6で直接通話できるなら、TURNは不要です。両端末でIPv6が使えても、回線のファイアウォールなどで相手に直接届かないことはあります。
-- 直接通話だけでも、ルームへの参加や接続情報の交換に使うシグナリングには費用がかかります。今回の構成をもとに月50万人が1人月20分使う想定で試算すると、P2P Onlyで月約1.4万円、通話時間の10%を中継する場合は月約6.2万円でした。
+モバイル回線同士でも、IPv6/UDPとIPv4/UDPで直接通話できました。利用者のどの組み合わせでもIPv6で直接つながるなら、TURNは不要です。ただ、IPv6が使える端末同士でも、ファイアウォールなどで通信が通らないことはあります。
 
-サービス全体でどれだけ中継を減らせるかを知るために、次は端末と回線の組み合わせをそろえ、IPv6の有無を切り替えて直接接続の成功率を比べたいです。
+今回の実機検証で分かったのは、試した組み合わせで直接通話が成立したことまでです。IPv6で直接接続の成功率がどれくらい上がるかを知るには、端末と回線の条件をそろえて、IPv6の有無を切り替えながら比較する必要があります。中継費を見積もるには、直接つながらなかった件数に加えて、中継した時間と転送量も測りたいです。
 
 検証に使ったiPhoneアプリとシグナリングサーバーのコード、セットアップ手順はGitHubにまとめています。[VideoChatPoC（GitHub）](https://github.com/HikaruSato/VideoChatPoC)
