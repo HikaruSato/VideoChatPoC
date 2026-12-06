@@ -107,9 +107,23 @@ sequenceDiagram
 - このPoCでは先にルームに入った端末がOfferを作り、EC2が同じルームの相手に届けます。
 - 映像・音声の形式をやり取りするのと並行して、通信先の候補も見つかり次第、同じWebSocketで相手に送ります。[WebRTC公式の接続手順](https://webrtc.org/getting-started/peer-connections)
 
-シグナリングの実装はGitHubで読めます。
+サーバーは、メッセージを送ってきた端末のWebSocket接続（`socket`）から、その端末が参加しているルームを引きます。ルーム内で自分以外の接続を探すと、それが転送先の `peer` です。
 
-- [ルーム参加と同じルームの相手への転送（server.ts）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/signaling/src/server.ts#L135)
+```ts
+const room = memberships.get(socket);
+if (!room) return error(socket, 'not_joined');
+
+const peer = room.peers.find((member) => member !== socket);
+if (!peer) return error(socket, 'peer_not_ready');
+
+if (message.type === 'offer' || message.type === 'answer') {
+  send(peer, { type: message.type, sdp: message.sdp });
+}
+```
+
+これは転送に絞った例です。AからOfferが来ればBの接続へ、BからAnswerが来ればAの接続へ、メッセージの種別とSDPを送ります。実装では、発信側からOfferが届き、その後に応答側からAnswerが届く順番も確認しています。
+
+- [同じルームの相手を探して転送する処理（server.ts）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/signaling/src/server.ts#L165)
 - [iPhoneが受け取った提案・返答・候補の処理（CallModel.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/CallModel.swift#L191)
 - [WebSocketで送受信するJSONの定義（Signaling.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/Signaling.swift#L149)
 - [WebRTC SDKを呼び出す提案・返答の生成（MediaPeer.swift）](https://github.com/HikaruSato/VideoChatPoC/blob/af3a00a23494c7e9da0bf7ae8cc2d1f9e77ee318/ios/VideoChatPoC/MediaPeer.swift#L266)
